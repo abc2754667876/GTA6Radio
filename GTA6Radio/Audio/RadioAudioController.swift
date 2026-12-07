@@ -433,6 +433,27 @@ final class RadioAudioController: ObservableObject {
         lastPositionSaveAt = Date()
     }
 
+    func clearAllStationPlaybackStates() {
+        stationPositions.removeAll()
+        UserDefaults.standard.removeObject(forKey: "gta6.stationPositions")
+        lastPositionSaveAt = .distantPast
+
+        guard playbackMode == .resume,
+              activeTier == .liveRadio,
+              !currentStation.isRadioOff,
+              activeSegment?.clip?.remoteURL?.pathExtension.lowercased() != "m3u8" else { return }
+
+        if isPlaying {
+            // Retuning normally saves the outgoing position; suppress that write after a reset.
+            suppressPositionSave = true
+            tuneToStation(currentStation, playStatic: false)
+            suppressPositionSave = false
+        } else {
+            refreshMetadataPreviewOnly()
+            updateNowPlayingInfo()
+        }
+    }
+
     private func startLiveSegment(
         _ segment: ResolvedBroadcastSegment,
         library: StationAudioLibrary?,

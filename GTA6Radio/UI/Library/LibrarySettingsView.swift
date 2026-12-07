@@ -8,6 +8,7 @@ struct LibrarySettingsView: View {
     @ObservedObject private var l10n = LocalizationManager.shared
 
     @State private var showPicker = false
+    @State private var showClearPlaybackConfirmation = false
     @State private var draftCustomURL: String = ""
 
     var body: some View {
@@ -49,6 +50,23 @@ struct LibrarySettingsView: View {
                     Toggle(l10n.isChinese ? "Leonida 动态过场背景" : "Leonida Backdrop Slideshow", isOn: $controller.showBackdropSlideshow)
                 } header: {
                     Text(l10n.isChinese ? "交互与收听体验" : "Radio Behavior & Realism")
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        showClearPlaybackConfirmation = true
+                    } label: {
+                        Label(
+                            l10n.isChinese ? "清除所有电台的播放状态" : "Clear All Station Playback States",
+                            systemImage: "arrow.counterclockwise"
+                        )
+                    }
+                } header: {
+                    Text(l10n.isChinese ? "逐台续播" : "Resume Each Station")
+                } footer: {
+                    Text(l10n.isChinese
+                         ? "清除后，各电台将在逐台续播模式下从头播放；若当前正以此模式收听电台，也会立即从头开始。"
+                         : "Stations start from the beginning in resume mode. A station currently playing in that mode restarts immediately.")
                 }
 
                 Section {
@@ -316,6 +334,19 @@ struct LibrarySettingsView: View {
             }
             .onAppear {
                 draftCustomURL = libraryManager.remoteManifestOrBaseURL
+            }
+            .alert(
+                l10n.isChinese ? "清除所有电台的播放状态？" : "Clear all station playback states?",
+                isPresented: $showClearPlaybackConfirmation
+            ) {
+                Button(l10n.isChinese ? "取消" : "Cancel", role: .cancel) {}
+                Button(l10n.isChinese ? "清除并从头播放" : "Clear and Restart", role: .destructive) {
+                    controller.clearAllStationPlaybackStates()
+                }
+            } message: {
+                Text(l10n.isChinese
+                     ? "所有电台的续播位置将被清除。若当前正以逐台续播模式收听电台，该电台会立即从头播放。此操作无法撤销。"
+                     : "All saved station positions will be cleared. A station currently playing in resume mode will restart immediately. This cannot be undone.")
             }
             .sheet(isPresented: $showPicker) {
                 DocumentLibraryPicker { urls in
