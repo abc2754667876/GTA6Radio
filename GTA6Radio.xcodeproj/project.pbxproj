@@ -69,7 +69,7 @@
 		58801F5EC742F43A182D12B3 /* SlowMoBackdropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlowMoBackdropView.swift; sourceTree = "<group>"; };
 		60898E448A9E2821ACFEC66F /* RadioStation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioStation.swift; sourceTree = "<group>"; };
 		62A81A295590DF20C0FF6E10 /* Backdrops */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Backdrops; path = GTA6Radio/Resources/Backdrops; sourceTree = SOURCE_ROOT; };
-		6D437FF021A5C3CFCF619E94 /* GTA6Radio.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GTA6Radio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6D437FF021A5C3CFCF619E94 /* GTA6Radio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GTA6Radio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7991A3D5F8178FDF4B0C44E8 /* ClassicRadioWheelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassicRadioWheelView.swift; sourceTree = "<group>"; };
 		85F5CAFFD530CFA1CAC78DE3 /* RadioCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioCatalog.swift; sourceTree = "<group>"; };
 		97A2F5A652442ADAE329B18E /* PhoneSceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSceneDelegate.swift; sourceTree = "<group>"; };
@@ -326,11 +326,6 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
-				TargetAttributes = {
-					2D386CE0592A2D32F5B72ECE = {
-						DevelopmentTeam = "";
-					};
-				};
 			};
 			buildConfigurationList = BC24741A82B6F5CBF6B0980B /* Build configuration list for PBXProject "GTA6Radio" */;
 			developmentRegion = en;
@@ -424,7 +419,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = GTA6Radio/Entitlements/GTA6Radio.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = R7PHPV8K99;
 				INFOPLIST_FILE = GTA6Radio/App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -529,7 +524,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = GTA6Radio/Entitlements/GTA6Radio.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = R7PHPV8K99;
 				INFOPLIST_FILE = GTA6Radio/App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
