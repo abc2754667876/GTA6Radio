@@ -259,6 +259,51 @@ enum BroadcastTimelineEngine {
         )
     }
 
+    /// The first playable point in a station's prerecorded cycle.
+    static func firstSegment(
+        for station: RadioStation,
+        library: StationAudioLibrary?,
+        cadence: DJCadence
+    ) -> ResolvedBroadcastSegment {
+        if let continuous = library?.continuous {
+            return continuousSegment(for: station, clip: continuous, offset: 0)
+        }
+        if let first = segment(for: station, library: library, cadence: cadence, atIndex: 0) {
+            return first
+        }
+        return currentSegment(for: station, library: library, cadence: cadence, now: Date(timeIntervalSince1970: 0))
+    }
+
+    static func continuousSegment(
+        for station: RadioStation,
+        clip: AudioClip,
+        offset: TimeInterval
+    ) -> ResolvedBroadcastSegment {
+        let duration = clip.duration > 0 ? clip.duration : max(station.duration, 1800)
+        let position = max(0, min(offset, duration))
+        if let track = trackAt(station.timedTracks, time: position) {
+            let parsed = track.parsedArtistAndTrack
+            return ResolvedBroadcastSegment(
+                clip: clip,
+                title: parsed.track,
+                artist: parsed.artist.isEmpty ? station.name : parsed.artist,
+                kind: track.isCommercialOrBreak ? .ad : (station.isTalk ? .talk : .music),
+                offsetInSegment: position,
+                segmentDuration: duration,
+                isContinuousRecording: true
+            )
+        }
+        return ResolvedBroadcastSegment(
+            clip: clip,
+            title: clip.title,
+            artist: clip.artist.isEmpty ? station.name : clip.artist,
+            kind: station.isTalk ? .talk : .music,
+            offsetInSegment: position,
+            segmentDuration: duration,
+            isContinuousRecording: true
+        )
+    }
+
     /// Returns up to `count` upcoming scheduled segments starting from `index` (used for pre-warming & priority auto-caching).
     static func upcomingSegments(
         for station: RadioStation,

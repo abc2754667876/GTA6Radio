@@ -40,6 +40,21 @@ final class RadioAudioController: ObservableObject {
         didSet { UserDefaults.standard.set(displayMode.rawValue, forKey: "gta6.displayMode") }
     }
 
+    @Published var playbackMode: RadioPlaybackMode {
+        didSet {
+            guard oldValue != playbackMode else { return }
+            if oldValue == .resume { saveStationPosition(force: true) }
+            UserDefaults.standard.set(playbackMode.rawValue, forKey: "gta6.playbackMode")
+            if isPlaying && activeTier == .liveRadio && !currentStation.isRadioOff {
+                suppressPositionSave = true
+                tuneToStation(currentStation, playStatic: false)
+                suppressPositionSave = false
+            } else if activeTier == .liveRadio {
+                refreshMetadataPreviewOnly()
+            }
+        }
+    }
+
     @Published var djCadence: DJCadence {
         didSet {
             UserDefaults.standard.set(djCadence.rawValue, forKey: "gta6.djCadence")
@@ -101,6 +116,7 @@ final class RadioAudioController: ObservableObject {
     private var autoCacheTriggerTask: Task<Void, Never>?
     private var volumeRampTimers: [ObjectIdentifier: Timer] = [:]
     private var activeSegment: ResolvedBroadcastSegment?
+    private var activeSegmentStationID: String?
     private var activeScheduleIndex: Int?
     private var overlapTriggeredForCurrentSegment: Bool = false
     private var activeOverlaySegment: ResolvedBroadcastSegment?
@@ -110,11 +126,26 @@ final class RadioAudioController: ObservableObject {
     private var prewarmedAsset: AVURLAsset?
     private var preloadedNextSegment: ResolvedBroadcastSegment?
     private var currentClipStartedAt: Date = Date()
+    private struct StationPosition: Codable {
+        let clipID: String?
+        let clipPath: String?
+        let scheduleIndex: Int?
+        let offset: TimeInterval
+    }
+    private var stationPositions: [String: StationPosition] = [:]
+    private var lastPositionSaveAt: Date = .distantPast
+    private var suppressPositionSave = false
 
     private init() {
         let defaults = UserDefaults.standard
         let savedDisplay = defaults.string(forKey: "gta6.displayMode").flatMap(RadioDisplayMode.init(rawValue:))
         self.displayMode = savedDisplay ?? .gta6Carousel
+        self.playbackMode = defaults.string(forKey: "gta6.playbackMode")
+            .flatMap(RadioPlaybackMode.init(rawValue:)) ?? .resume
+        if let data = defaults.data(forKey: "gta6.stationPositions"),
+           let positions = try? JSONDecoder().decode([String: StationPosition].self, from: data) {
+            self.stationPositions = positions
+        }
 
         let savedCadence = defaults.string(forKey: "gta6.djCadence").flatMap(DJCadence.init(rawValue:))
         self.djCadence = savedCadence ?? .authentic
@@ -247,6 +278,7 @@ final class RadioAudioController: ObservableObject {
 
     func turnRadioOff() {
         HapticManager.shared.heavySwitch()
+        saveStationPosition()
         stopAllAudio()
         if currentStation.isRadioOff {
             currentStation = catalog.station(id: lastPlayableStationID)
@@ -266,6 +298,7 @@ final class RadioAudioController: ObservableObject {
 
     func pausePlayback() {
         guard isPlaying else { return }
+        saveStationPosition()
         tuningTimeoutTask?.cancel()
         tuningTimeoutTask = nil
         autoCacheTriggerTask?.cancel()
@@ -287,6 +320,7 @@ final class RadioAudioController: ObservableObject {
             return
         }
 
+        saveStationPosition()
         activeTier = .liveRadio
         currentEpisode = nil
         activateAudioSessionForPlayback()
@@ -302,8 +336,11 @@ final class RadioAudioController: ObservableObject {
         }
 
         let library = libraryManager.library(for: station.id)
-        var segment = BroadcastTimelineEngine.currentSegment(for: station, library: library, cadence: djCadence)
+        var segment = playbackMode == .resume
+            ? resumedSegment(for: station, library: library)
+            : BroadcastTimelineEngine.currentSegment(for: station, library: library, cadence: djCadence)
         if !segment.isContinuousRecording,
+           playbackMode == .live,
            (segment.segmentDuration - segment.offsetInSegment) < 3.5,
            let nextSeg = BroadcastTimelineEngine.nextSegment(for: station, library: library, cadence: djCadence) {
             segment = nextSeg
@@ -312,13 +349,99 @@ final class RadioAudioController: ObservableObject {
         startLiveSegment(segment, library: library, playStatic: playStatic, initialVolume: 1.0)
     }
 
+    private func resumedSegment(for station: RadioStation, library: StationAudioLibrary?) -> ResolvedBroadcastSegment {
+        let first = BroadcastTimelineEngine.firstSegment(for: station, library: library, cadence: djCadence)
+        if first.clip?.remoteURL?.pathExtension.lowercased() == "m3u8" {
+            return BroadcastTimelineEngine.currentSegment(for: station, library: library, cadence: djCadence)
+        }
+        guard let saved = stationPositions[station.id], saved.offset.isFinite, saved.offset >= 0 else {
+            return first
+        }
+        if let continuous = library?.continuous {
+            guard saved.clipID == continuous.id, saved.clipPath == continuous.relativePath else { return first }
+            return BroadcastTimelineEngine.continuousSegment(
+                for: station,
+                clip: continuous,
+                offset: saved.offset.truncatingRemainder(dividingBy: max(1, first.segmentDuration))
+            )
+        }
+        if let library, !library.isEmpty {
+            let schedule = BroadcastTimelineEngine.buildDynamicSchedule(for: station, library: library, cadence: djCadence)
+            let index: Int? = {
+                if let savedIndex = saved.scheduleIndex,
+                   schedule.indices.contains(savedIndex),
+                   schedule[savedIndex].id == saved.clipID,
+                   schedule[savedIndex].relativePath == saved.clipPath {
+                    return savedIndex
+                }
+                return schedule.firstIndex { $0.id == saved.clipID && $0.relativePath == saved.clipPath }
+            }()
+            guard let index,
+                  let segment = BroadcastTimelineEngine.segment(for: station, library: library, cadence: djCadence, atIndex: index) else {
+                return first
+            }
+            if saved.offset >= segment.segmentDuration - 0.25 {
+                return BroadcastTimelineEngine.segment(for: station, library: library, cadence: djCadence, atIndex: index + 1) ?? first
+            }
+            return ResolvedBroadcastSegment(
+                clip: segment.clip,
+                title: segment.title,
+                artist: segment.artist,
+                kind: segment.kind,
+                offsetInSegment: saved.offset,
+                segmentDuration: segment.segmentDuration,
+                isContinuousRecording: false,
+                scheduleIndex: segment.scheduleIndex
+            )
+        }
+        // The built-in demo has no audio file; its virtual timeline can still resume.
+        return BroadcastTimelineEngine.currentSegment(
+            for: station,
+            library: nil,
+            cadence: djCadence,
+            now: Date(timeIntervalSince1970: saved.offset)
+        )
+    }
+
+    private func saveStationPosition(force: Bool = false) {
+        let overlayIsPrimary = player.currentItem == nil && djOverlayPlayer.currentItem != nil
+        guard !suppressPositionSave, (force || playbackMode == .resume),
+              activeTier == .liveRadio, isPlaying, !currentStation.isRadioOff,
+              activeSegmentStationID == currentStation.id,
+              let segment = (overlayIsPrimary ? activeOverlaySegment : nil) ?? activeSegment,
+              segment.clip?.remoteURL?.pathExtension.lowercased() != "m3u8" else { return }
+        if segment.clip == nil, stationPositions[currentStation.id]?.clipID != nil { return }
+        let rawTime = CMTimeGetSeconds(overlayIsPrimary ? djOverlayPlayer.currentTime() : player.currentTime())
+        let offset: TimeInterval
+        if segment.clip == nil {
+            offset = segment.offsetInSegment + Date().timeIntervalSince(currentClipStartedAt)
+        } else if !isBuffering && (overlayIsPrimary || player.currentItem != nil) && rawTime.isFinite && rawTime >= 0 {
+            offset = rawTime
+        } else {
+            offset = segment.offsetInSegment
+        }
+        guard offset.isFinite, offset >= 0 else { return }
+        stationPositions[currentStation.id] = StationPosition(
+            clipID: segment.clip?.id,
+            clipPath: segment.clip?.relativePath,
+            scheduleIndex: segment.scheduleIndex,
+            offset: offset
+        )
+        if let data = try? JSONEncoder().encode(stationPositions) {
+            UserDefaults.standard.set(data, forKey: "gta6.stationPositions")
+        }
+        lastPositionSaveAt = Date()
+    }
+
     private func startLiveSegment(
         _ segment: ResolvedBroadcastSegment,
         library: StationAudioLibrary?,
         playStatic: Bool,
         initialVolume: Float
     ) {
+        saveStationPosition()
         activeSegment = segment
+        activeSegmentStationID = currentStation.id
         activeScheduleIndex = segment.scheduleIndex
         overlapTriggeredForCurrentSegment = false
         currentTrackTitle = segment.title
@@ -386,6 +509,7 @@ final class RadioAudioController: ObservableObject {
     }
 
     func playEpisode(_ episode: OnDemandEpisode) {
+        saveStationPosition()
         activeTier = .onDemand
         currentEpisode = episode
         activateAudioSessionForPlayback()
@@ -455,7 +579,13 @@ final class RadioAudioController: ObservableObject {
             return LocalizationManager.t("静音车内广播", "Mute Cabin Audio")
         }
         let library = libraryManager.library(for: station.id)
-        let segment = BroadcastTimelineEngine.currentSegment(for: station, library: library, cadence: djCadence)
+        let segment = playbackMode == .resume
+            ? resumedSegment(for: station, library: library)
+            : BroadcastTimelineEngine.currentSegment(for: station, library: library, cadence: djCadence)
+        if station.id == currentStation.id && isPlaying {
+            return currentArtist.isEmpty || currentArtist == station.name
+                ? currentTrackTitle : "\(currentArtist) — \(currentTrackTitle)"
+        }
         if !segment.artist.isEmpty && segment.artist != station.name {
             return "\(segment.artist) — \(segment.title)"
         }
@@ -1156,7 +1286,9 @@ final class RadioAudioController: ObservableObject {
     private func refreshMetadataPreviewOnly() {
         guard !currentStation.isRadioOff else { return }
         let library = libraryManager.library(for: currentStation.id)
-        let segment = BroadcastTimelineEngine.currentSegment(for: currentStation, library: library, cadence: djCadence)
+        let segment = playbackMode == .resume
+            ? resumedSegment(for: currentStation, library: library)
+            : BroadcastTimelineEngine.currentSegment(for: currentStation, library: library, cadence: djCadence)
         currentTrackTitle = segment.title
         currentArtist = segment.artist
         currentSegmentKind = segment.kind
@@ -1188,6 +1320,44 @@ final class RadioAudioController: ObservableObject {
         }
 
         guard !currentStation.isRadioOff else { return }
+        if playbackMode == .resume,
+           activeSegment?.clip?.remoteURL?.pathExtension.lowercased() != "m3u8" {
+            if Date().timeIntervalSince(lastPositionSaveAt) >= 5 { saveStationPosition() }
+            if let segment = activeSegment {
+                var title = segment.title
+                var artist = segment.artist
+                var kind = segment.kind
+                if segment.isContinuousRecording {
+                    let elapsed = CMTimeGetSeconds(player.currentTime())
+                    if elapsed.isFinite, elapsed >= 0,
+                       let track = BroadcastTimelineEngine.trackAt(currentStation.timedTracks, time: elapsed) {
+                        let parsed = track.parsedArtistAndTrack
+                        title = parsed.track
+                        artist = parsed.artist.isEmpty ? currentStation.name : parsed.artist
+                        kind = track.isCommercialOrBreak ? .ad : (currentStation.isTalk ? .talk : .music)
+                    }
+                } else if segment.clip == nil {
+                    let demoPosition = segment.offsetInSegment + Date().timeIntervalSince(currentClipStartedAt)
+                    let currentDemo = BroadcastTimelineEngine.currentSegment(
+                        for: currentStation,
+                        library: nil,
+                        cadence: djCadence,
+                        now: Date(timeIntervalSince1970: demoPosition)
+                    )
+                    title = currentDemo.title
+                    artist = currentDemo.artist
+                    kind = currentDemo.kind
+                }
+                if title != currentTrackTitle || artist != currentArtist || kind != currentSegmentKind {
+                    currentTrackTitle = title
+                    currentArtist = artist
+                    currentSegmentKind = kind
+                    updateNowPlayingInfo()
+                    NotificationCenter.default.post(name: .gta6RadioStateDidChange, object: nil)
+                }
+            }
+            return
+        }
         let library = libraryManager.library(for: currentStation.id)
         let latest = BroadcastTimelineEngine.currentSegment(for: currentStation, library: library, cadence: djCadence)
 
@@ -1202,6 +1372,7 @@ final class RadioAudioController: ObservableObject {
 
     func refreshNowPlayingOnBackground() {
         guard isPlaying else { return }
+        saveStationPosition()
         activateAudioSessionForPlayback()
         updateNowPlayingInfo()
     }
@@ -1238,7 +1409,8 @@ final class RadioAudioController: ObservableObject {
                 ? "Leonida Radio"
                 : "\(currentStation.name) (\(currentStation.frequency)) • \(currentArtist)"
             info[MPMediaItemPropertyAlbumTitle] = isRadioMuted ? "Vice Radio" : currentStation.name
-            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+            info[MPNowPlayingInfoPropertyIsLiveStream] = playbackMode == .live
+                || activeSegment?.clip?.remoteURL?.pathExtension.lowercased() == "m3u8"
             if let artwork = CarPlayArtworkRenderer.shared.nowPlayingArtwork(for: currentStation) {
                 info[MPMediaItemPropertyArtwork] = artwork
             }

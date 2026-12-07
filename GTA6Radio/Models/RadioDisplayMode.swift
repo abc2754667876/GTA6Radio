@@ -1,5 +1,19 @@
 import Foundation
 
+enum RadioPlaybackMode: String, CaseIterable, Codable, Identifiable {
+    case live = "Live"
+    case resume = "Resume"
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .live: return LocalizationManager.t("同步直播", "Live Broadcast")
+        case .resume: return LocalizationManager.t("逐台续播", "Resume Each Station")
+        }
+    }
+}
+
 enum RadioDisplayMode: String, CaseIterable, Codable, Identifiable {
     case gta6Carousel = "GTA VI Carousel"
     case classicWheel = "Classic 360° Wheel"

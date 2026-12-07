@@ -26,6 +26,12 @@ struct LibrarySettingsView: View {
                         }
                     }
 
+                    Picker(l10n.isChinese ? "电台播放模式" : "Station Playback Mode", selection: $controller.playbackMode) {
+                        ForEach(RadioPlaybackMode.allCases) { mode in
+                            Text(mode.localizedTitle).tag(mode)
+                        }
+                    }
+
                     Picker(l10n.isChinese ? "DJ 串词与广告频率" : "DJ & Commercial Cadence", selection: $controller.djCadence) {
                         ForEach(DJCadence.allCases) { cadence in
                             Text(cadence.localizedTitle).tag(cadence)

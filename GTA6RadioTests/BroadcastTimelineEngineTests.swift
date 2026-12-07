@@ -27,6 +27,25 @@ final class BroadcastTimelineEngineTests: XCTestCase {
         XCTAssertEqual(BroadcastTimelineEngine.trackAt(tracks, time: 900)?.title, "Robyn — Show Me Love")
     }
 
+    func testResumeStartsAtBeginningAndUsesSavedContinuousOffsetForMetadata() {
+        let station = RadioCatalog.shared.station(id: "flash-fm") ?? .radioOff
+        let clip = AudioClip(
+            id: "full", title: "Full Recording", artist: "", kind: .music,
+            duration: 1800, localURL: nil, remoteURL: nil,
+            relativePath: "flash-fm/full.m4a", byteSize: 0
+        )
+        let library = StationAudioLibrary(stationId: station.id, continuous: clip)
+        let first = BroadcastTimelineEngine.firstSegment(for: station, library: library, cadence: .authentic)
+        XCTAssertEqual(first.offsetInSegment, 0)
+        XCTAssertEqual(first.clip?.id, clip.id)
+
+        let resumed = BroadcastTimelineEngine.continuousSegment(for: station, clip: clip, offset: 250)
+        XCTAssertEqual(resumed.offsetInSegment, 250)
+        if let track = BroadcastTimelineEngine.trackAt(station.timedTracks, time: 250) {
+            XCTAssertEqual(resumed.title, track.parsedArtistAndTrack.track)
+        }
+    }
+
     func testStepStationWrapsCorrectly() {
         let ids = ["flash-fm", "vice-city-fm", "v-rock"]
         XCTAssertEqual(BroadcastTimelineEngine.stepStation(ids: ids, currentID: "v-rock", delta: 1), 0)
